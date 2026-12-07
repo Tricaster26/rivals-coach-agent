@@ -1,4 +1,4 @@
-from langchain_groq import ChatGroq
+from langchain_ollama import ChatOllama
 
 from coach.llm import prompts
 from coach.llm.ask import ask
@@ -26,7 +26,7 @@ class CoachNodes:
     def __init__(
         self,
         api_client: AnalysisApiClient,
-        llm: ChatGroq,
+        llm: ChatOllama,
         name_resolver: NameResolver,
         run_log: RunLog,
     ):

@@ -2,7 +2,7 @@
 
 An LLM coaching agent for Marvel Rivals. Given one ranked match and a player, it writes a coaching report: what the player could have known at hero select, what to reflect on after the match, and a few takeaways.
 
-Built with LangGraph, using `openai/gpt-oss-120b` served through Groq. Match data comes from a separate stats backend's `/analysis/*` endpoints.
+Built with LangGraph, using a local `qwen3.5:9b` served through [Ollama](https://ollama.com) (set `OLLAMA_MODEL` in `.env`; `OLLAMA_URL` defaults to `http://localhost:11434`). Match data comes from a separate stats backend's `/analysis/*` endpoints.
 
 ## Example
 
@@ -71,7 +71,7 @@ The pre-match steps only see what was knowable at hero select. The post-match st
 ## Usage
 
 ```
-python run.py --match <matchId> --player <playerId> [--reasoning low|medium|high]
+python run.py --match <matchId> --player <playerId> [--no-thinking]
 ```
 
 The report is printed and saved, with every step's data, prompt and output, to `runs/<timestamp>-<matchId>/`.
@@ -89,4 +89,4 @@ python confidence_experiment.py run              # replay saved runs, write expe
 python confidence_experiment.py score --experiment <timestamp>   # after labelling each claim correct or not
 ```
 
-Start a Studio run with `{"match_id": "...", "player_id": "..."}` as input. Reasoning defaults to `medium`; set `reasoning` in the assistant's configurable to change it. Studio runs save to `runs/<timestamp>-studio/`.
+Start a Studio run with `{"match_id": "...", "player_id": "..."}` as input. Thinking is on by default; set `thinking` to `false` in the assistant's configurable to turn it off. Studio runs save to `runs/<timestamp>-studio/`.

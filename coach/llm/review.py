@@ -1,6 +1,4 @@
-import time
-
-import groq
+import ollama
 from langchain_core.language_models import BaseChatModel
 
 from coach.llm import prompts
@@ -9,14 +7,11 @@ from coach.llm.takeaways import TakeawaysFormatError, check_confidence, load_jso
 from coach.output.run_log import RunLog
 
 REVIEW_STEP = "6-review"
-REVIEW_PAUSE_SECONDS = 60
 
 
 def review_claims(reviewer_llm: BaseChatModel, run_log: RunLog, highlight_candidates: dict, claims: list[dict]) -> dict:
     reviews_by_id = {}
-    for position, claim in enumerate(claims):
-        if position > 0:
-            time.sleep(REVIEW_PAUSE_SECONDS)
+    for claim in claims:
         reviews_by_id[claim["id"]] = review_one_claim(reviewer_llm, run_log, highlight_candidates, claim)
     run_log.save_json("6-claim-reviews.json", reviews_by_id)
     return reviews_by_id
@@ -29,7 +24,7 @@ def review_one_claim(reviewer_llm: BaseChatModel, run_log: RunLog, highlight_can
     try:
         reply = ask(json_mode(reviewer_llm), run_log, step_name, prompts.REVIEW_SYSTEM_PROMPT, user_message)
         return parse_reviews(reply, [claim["id"]])[claim["id"]]
-    except (TakeawaysFormatError, groq.APIError) as error:
+    except (TakeawaysFormatError, ollama.ResponseError) as error:
         return {"reviewerConfidence": None, "reviewerReason": None, "reviewError": str(error)}
 
 

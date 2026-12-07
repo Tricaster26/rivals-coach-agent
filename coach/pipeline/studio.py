@@ -9,7 +9,7 @@ from coach.pipeline.nodes import CoachNodes
 from coach.output.run_log import RunLog
 from coach.runner import create_llm
 
-DEFAULT_REASONING = "medium"
+DEFAULT_THINKING = True
 STUDIO_RUN_LABEL = "studio"
 
 settings = load_settings()
@@ -19,10 +19,10 @@ name_resolver = NameResolver(settings.game_data_dir)
 
 def make_graph(config: RunnableConfig) -> CompiledStateGraph:
     configurable = config.get("configurable", {})
-    reasoning = configurable.get("reasoning", DEFAULT_REASONING)
+    thinking = configurable.get("thinking", DEFAULT_THINKING)
     nodes = CoachNodes(
         api_client=api_client,
-        llm=create_llm(settings, reasoning),
+        llm=create_llm(settings, thinking),
         name_resolver=name_resolver,
         run_log=RunLog(RUNS_DIR, STUDIO_RUN_LABEL),
     )

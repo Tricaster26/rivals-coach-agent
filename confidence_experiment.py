@@ -2,7 +2,6 @@ import argparse
 import json
 import re
 import sys
-import time
 from datetime import datetime
 from pathlib import Path
 
@@ -17,7 +16,6 @@ from coach.runner import create_llm, create_reviewer_llm
 EXPERIMENTS_DIR = AGENT_DIR / "experiments"
 CLAIMS_FILE = "claims.json"
 CLAIMS_VIEW_FILE = "claims.md"
-MATCH_PAUSE_SECONDS = 60
 REVIEW_FIELDS = ["reviewerConfidence", "reviewerReason", "reviewError"]
 RUN_FOLDER = re.compile(r"^\d{8}-\d{6}-(?P<match_id>\d+_\d+_\d+_\d+_\d+)$")
 REQUIRED_RUN_FILES = ["2-analyze-pre.output.md", "4-analyze-post.output.md", "5-highlight-candidates.json"]
@@ -29,12 +27,12 @@ def parse_args() -> argparse.Namespace:
 
     run_command = commands.add_parser("run", help="replay takeaways and reviews for saved runs")
     run_command.add_argument("--runs", nargs="*", help="folder names in runs/ (default: newest run of each match)")
-    run_command.add_argument("--reasoning", choices=["low", "medium", "high"], default="medium")
-    run_command.add_argument("--reviewer-reasoning", choices=["low", "medium", "high"], default="low")
+    run_command.add_argument("--thinking", action=argparse.BooleanOptionalAction, default=True)
+    run_command.add_argument("--reviewer-thinking", action=argparse.BooleanOptionalAction, default=True)
 
     review_command = commands.add_parser("review", help="re-review an experiment's claims with the reviewer only")
     review_command.add_argument("--experiment", required=True, help="folder name in experiments/")
-    review_command.add_argument("--reviewer-reasoning", choices=["low", "medium", "high"], default="low")
+    review_command.add_argument("--reviewer-thinking", action=argparse.BooleanOptionalAction, default=True)
     review_command.add_argument("--claim-ids", nargs="*", help="only these claim ids, e.g. wentWell-3 (default: all)")
 
     score_command = commands.add_parser("score", help="score both models against your labels")
@@ -140,16 +138,14 @@ def save_claims(experiment_folder: Path, rows: list[dict]) -> None:
 def run_experiment(args: argparse.Namespace) -> None:
     run_folders = chosen_runs(args.runs)
     settings = load_settings()
-    llm = create_llm(settings, args.reasoning)
-    reviewer_llm = create_reviewer_llm(settings, args.reviewer_reasoning)
+    llm = create_llm(settings, args.thinking)
+    reviewer_llm = create_reviewer_llm(settings, args.reviewer_thinking)
     experiment_folder = EXPERIMENTS_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
     experiment_folder.mkdir(parents=True)
-    print(f"Replaying {len(run_folders)} runs with {settings.groq_model} and {settings.reviewer_model}")
+    print(f"Replaying {len(run_folders)} runs with {settings.ollama_model} and {settings.reviewer_model}")
 
     rows: list[dict] = []
     for position, run_folder in enumerate(run_folders, start=1):
-        if position > 1:
-            time.sleep(MATCH_PAUSE_SECONDS)
         print(f"[{position}/{len(run_folders)}] {run_folder.name}")
         try:
             rows.extend(claim_rows_for_run(run_folder, experiment_folder, llm, reviewer_llm))
@@ -172,7 +168,7 @@ def review_experiment(args: argparse.Namespace) -> None:
     experiment_folder = EXPERIMENTS_DIR / args.experiment
     rows = json.loads((experiment_folder / CLAIMS_FILE).read_text(encoding="utf-8"))
     settings = load_settings()
-    reviewer_llm = create_reviewer_llm(settings, args.reviewer_reasoning)
+    reviewer_llm = create_reviewer_llm(settings, args.reviewer_thinking)
     rows_to_review = rows
     if args.claim_ids:
         rows_to_review = [row for row in rows if row["id"] in args.claim_ids]
@@ -180,8 +176,6 @@ def review_experiment(args: argparse.Namespace) -> None:
     print(f"Re-reviewing {len(rows_to_review)} claims from {len(grouped_rows)} runs with {settings.reviewer_model}")
 
     for position, (source_run, run_rows) in enumerate(grouped_rows.items(), start=1):
-        if position > 1:
-            time.sleep(MATCH_PAUSE_SECONDS)
         print(f"[{position}/{len(grouped_rows)}] {source_run}")
         highlight_candidates = json.loads(read_text(RUNS_DIR / source_run, "5-highlight-candidates.json"))
         run_log = RunLog(experiment_folder, f"{run_rows[0]['matchId']}-rereview")

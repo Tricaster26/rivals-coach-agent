@@ -2,7 +2,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal
 
-from langchain_groq import ChatGroq
+from langchain_ollama import ChatOllama
 
 from coach.sources.api_client import AnalysisApiClient
 from coach.config import RUNS_DIR, Settings
@@ -12,12 +12,11 @@ from coach.pipeline.nodes import CoachNodes
 from coach.output.report import REPORT_FILE, build_report, report_markdown
 from coach.output.run_log import RunLog
 
-Reasoning = Literal["low", "medium", "high"]
 LlmStep = Literal["analyze_pre", "analyze_post", "write_takeaways"]
 
-MAX_OUTPUT_TOKENS = 2500
-REVIEWER_MAX_OUTPUT_TOKENS = 1000
-MAX_RETRIES = 6
+CONTEXT_TOKENS = 16384
+MAX_OUTPUT_TOKENS = 8000
+REVIEWER_MAX_OUTPUT_TOKENS = 4000
 
 NEXT_LLM_STEP: dict[str, LlmStep] = {
     "fetch_pre": "analyze_pre",
@@ -38,24 +37,23 @@ class StepDone:
     text: str
 
 
-def create_llm(settings: Settings, reasoning: Reasoning) -> ChatGroq:
-    return ChatGroq(
-        model=settings.groq_model,
-        api_key=settings.groq_api_key,
-        reasoning_effort=reasoning,
-        max_tokens=MAX_OUTPUT_TOKENS,
-        max_retries=MAX_RETRIES,
+def create_llm(settings: Settings, thinking: bool) -> ChatOllama:
+    return ChatOllama(
+        model=settings.ollama_model,
+        base_url=settings.ollama_url,
+        reasoning=thinking,
+        num_ctx=CONTEXT_TOKENS,
+        num_predict=MAX_OUTPUT_TOKENS,
     )
 
 
-def create_reviewer_llm(settings: Settings, reasoning: Reasoning) -> ChatGroq:
-    return ChatGroq(
+def create_reviewer_llm(settings: Settings, thinking: bool) -> ChatOllama:
+    return ChatOllama(
         model=settings.reviewer_model,
-        api_key=settings.groq_api_key,
-        reasoning_effort=reasoning,
-        reasoning_format="parsed",
-        max_tokens=REVIEWER_MAX_OUTPUT_TOKENS,
-        max_retries=MAX_RETRIES,
+        base_url=settings.ollama_url,
+        reasoning=thinking,
+        num_ctx=CONTEXT_TOKENS,
+        num_predict=REVIEWER_MAX_OUTPUT_TOKENS,
     )
 
 
@@ -66,8 +64,8 @@ class CoachRunner:
         self.name_resolver = NameResolver(settings.game_data_dir)
         self.last_run_log: RunLog | None = None
 
-    def run(self, match_id: str, player_id: str, reasoning: Reasoning) -> Iterator[LlmStep | StepDone | dict]:
-        llm = create_llm(self.settings, reasoning)
+    def run(self, match_id: str, player_id: str, thinking: bool) -> Iterator[LlmStep | StepDone | dict]:
+        llm = create_llm(self.settings, thinking)
         run_log = RunLog(RUNS_DIR, match_id)
         self.last_run_log = run_log
         nodes = CoachNodes(

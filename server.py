@@ -23,7 +23,7 @@ SERVER_HOST = "127.0.0.1"
 SERVER_PORT = 8000
 COOLDOWN_SECONDS = 60
 BUSY_RETRY_SECONDS = 30
-REASONING = "medium"
+THINKING = True
 RUN_FINISHED = None
 STREAM_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
@@ -93,7 +93,7 @@ def error_message(error: Exception) -> str:
 
 def run_in_background(match_id: str, player_id: str, events: Queue) -> None:
     try:
-        for event in runner.run(match_id, player_id, REASONING):
+        for event in runner.run(match_id, player_id, THINKING):
             if isinstance(event, dict):
                 events.put(sse_event("report", {"cached": False, **event}))
             elif isinstance(event, StepDone):

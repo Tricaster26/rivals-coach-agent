@@ -15,7 +15,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Coach one player on one ranked match.")
     parser.add_argument("--match", default=TEST_MATCH_ID)
     parser.add_argument("--player", default=TEST_PLAYER_ID)
-    parser.add_argument("--reasoning", choices=["low", "medium", "high"], default="medium")
+    parser.add_argument("--thinking", action=argparse.BooleanOptionalAction, default=True)
     return parser.parse_args()
 
 
@@ -33,10 +33,10 @@ def main() -> None:
     settings = load_settings()
     runner = CoachRunner(settings)
 
-    print(f"Coaching match {args.match} for player {args.player} with {settings.groq_model}")
+    print(f"Coaching match {args.match} for player {args.player} with {settings.ollama_model}")
     report = None
     try:
-        for event in runner.run(args.match, args.player, args.reasoning):
+        for event in runner.run(args.match, args.player, args.thinking):
             if isinstance(event, dict):
                 report = event
     except AnalysisApiError as error:
