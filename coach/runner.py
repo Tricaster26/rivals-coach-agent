@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Literal
 
 from langchain_groq import ChatGroq
@@ -23,6 +24,18 @@ NEXT_LLM_STEP: dict[str, LlmStep] = {
     "fetch_post": "analyze_post",
     "analyze_post": "write_takeaways",
 }
+
+STEP_TEXT_FIELD: dict[LlmStep, str] = {
+    "analyze_pre": "pre_analysis",
+    "analyze_post": "post_analysis",
+    "write_takeaways": "takeaways",
+}
+
+
+@dataclass(frozen=True)
+class StepDone:
+    step: LlmStep
+    text: str
 
 
 def create_llm(settings: Settings, reasoning: Reasoning) -> ChatGroq:
@@ -53,7 +66,7 @@ class CoachRunner:
         self.name_resolver = NameResolver(settings.game_data_dir)
         self.last_run_log: RunLog | None = None
 
-    def run(self, match_id: str, player_id: str, reasoning: Reasoning) -> Iterator[LlmStep | dict]:
+    def run(self, match_id: str, player_id: str, reasoning: Reasoning) -> Iterator[LlmStep | StepDone | dict]:
         llm = create_llm(self.settings, reasoning)
         run_log = RunLog(RUNS_DIR, match_id)
         self.last_run_log = run_log
@@ -69,6 +82,9 @@ class CoachRunner:
         for update in graph.stream(final_state, stream_mode="updates"):
             for node_name, node_output in update.items():
                 final_state.update(node_output)
+                text_field = STEP_TEXT_FIELD.get(node_name)
+                if text_field is not None:
+                    yield StepDone(node_name, node_output[text_field])
                 next_step = NEXT_LLM_STEP.get(node_name)
                 if next_step is not None:
                     yield next_step

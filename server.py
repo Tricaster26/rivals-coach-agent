@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from coach.sources.api_client import AnalysisApiError
 from coach.config import RUNS_DIR, load_settings
 from coach.output.report import find_saved_report
-from coach.runner import CoachRunner
+from coach.runner import CoachRunner, StepDone
 
 SERVER_HOST = "127.0.0.1"
 SERVER_PORT = 8000
@@ -96,6 +96,8 @@ def run_in_background(match_id: str, player_id: str, events: Queue) -> None:
         for event in runner.run(match_id, player_id, REASONING):
             if isinstance(event, dict):
                 events.put(sse_event("report", {"cached": False, **event}))
+            elif isinstance(event, StepDone):
+                events.put(sse_event("step_done", {"step": event.step, "text": event.text}))
             else:
                 events.put(sse_event("step", {"step": event}))
     except Exception as error:
