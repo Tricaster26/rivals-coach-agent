@@ -84,6 +84,41 @@ def check_confidence(claim_id: str, field_name: str, value: object) -> None:
         raise TakeawaysFormatError(f"claim {claim_id} has {field_name} {value!r}")
 
 
+def stats_in_basis(basis: list[str]) -> set[str]:
+    stat_names = set()
+    for field in basis:
+        field_parts = field.split(".")
+        if len(field_parts) >= 2:
+            stat_names.add(field_parts[-2])
+    return stat_names
+
+
+def ruled_out_stats(concern_rules: dict) -> set[str]:
+    stat_names = set()
+    for stat_name, rule in concern_rules.items():
+        if not rule["isConcern"]:
+            stat_names.add(stat_name)
+    return stat_names
+
+
+def drop_ruled_out_concerns(claims_by_section: dict, concern_rules: dict) -> tuple[dict, list[dict]]:
+    not_concerns = ruled_out_stats(concern_rules)
+    kept_claims = []
+    dropped_claims = []
+    for claim in claims_by_section["concerning"]:
+        if stats_in_basis(claim["basis"]) & not_concerns:
+            dropped_claims.append(claim)
+        else:
+            kept_claims.append(claim)
+
+    for position, claim in enumerate(kept_claims, start=1):
+        claim["id"] = f"concerning-{position}"
+
+    filtered_claims = dict(claims_by_section)
+    filtered_claims["concerning"] = kept_claims
+    return filtered_claims, dropped_claims
+
+
 def all_claims(claims_by_section: dict) -> list[dict]:
     claims = []
     for section_key, _, _ in SECTIONS:

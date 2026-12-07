@@ -1,3 +1,5 @@
+from coach.shaping.display_numbers import STAT_WORDS, per_min_text, percent_text
+
 AMOUNT_STATS = {"damage", "damageTaken", "healing"}
 TRIVIAL_AMOUNT_PER_MIN = 100
 ROLE_NEUTRAL_STATS = ["deaths", "kills", "finalHits"]
@@ -45,6 +47,16 @@ def strength_from_share(share: float) -> str:
     return "mild"
 
 
+STRENGTH_ADVERBS = {"exceptional": "exceptionally", "very": "very", "mild": "mildly"}
+
+
+def share_strength_text(share: float) -> str:
+    if share == EVEN_TEAM_SHARE:
+        return "about even"
+    direction = "high" if share > EVEN_TEAM_SHARE else "low"
+    return f"{STRENGTH_ADVERBS[strength_from_share(share)]} {direction}"
+
+
 def is_trivial(stat_name: str, stat: dict) -> bool:
     if stat_name not in AMOUNT_STATS:
         return False
@@ -90,18 +102,6 @@ def compared_games_text(rank_tier: str | None) -> str:
     return f"games on this hero by {rank_tier.capitalize()} players"
 
 
-STAT_WORDS = {
-    "damage": "damage",
-    "damageTaken": "damage taken",
-    "healing": "healing",
-    "deaths": "deaths",
-    "kills": "kills",
-    "finalHits": "final hits",
-    "assists": "assists",
-    "soloKills": "solo kills",
-}
-
-
 def rank_standing(stat_name: str, percentile: int | None, rank_tier: str | None) -> str | None:
     if percentile is None:
         return None
@@ -110,15 +110,30 @@ def rank_standing(stat_name: str, percentile: int | None, rank_tier: str | None)
         return f"around average for {compared_games}"
     stat_words = STAT_WORDS.get(stat_name, stat_name)
     if percentile > 50:
-        return f"more {stat_words} than {percentile}% of {compared_games}"
+        more_than = f"more {stat_words} than {percentile}%"
+        if stat_name == "deaths":
+            return f"{more_than} of {compared_games}"
+        return f"top {max(100 - percentile, 1)}% of {compared_games} ({more_than})"
     less_word = "less" if stat_name in AMOUNT_STATS else "fewer"
-    return f"{less_word} {stat_words} than {100 - percentile}% of {compared_games}"
+    less_than = f"{less_word} {stat_words} than {100 - percentile}%"
+    if stat_name == "deaths":
+        return f"{less_than} of {compared_games}"
+    return f"bottom {max(percentile, 1)}% of {compared_games} ({less_than})"
 
 
-def per_min_text(value: float) -> str:
-    if value == int(value):
-        return f"{int(value)} per min"
-    return f"{value} per min"
+VS_YOUR_RECENT_GAMES_WORDS = {
+    "higher": "higher than your usual on this hero",
+    "lower": "lower than your usual on this hero",
+    "inRange": "within your usual range on this hero",
+}
+
+
+def vs_your_recent_games(stat: dict) -> str | None:
+    recent_median = stat.get("recentMedianPerMin")
+    comparison_words = VS_YOUR_RECENT_GAMES_WORDS.get(stat.get("vsRecentGames"))
+    if recent_median is None or comparison_words is None:
+        return None
+    return f"{comparison_words} (your median {per_min_text(recent_median)})"
 
 
 def wins_vs_losses(stat: dict) -> str | None:
@@ -167,7 +182,9 @@ def review_stat(stat_name: str, stat: dict, role: str, rank_tier: str | None) ->
     reviewed["thisMatchTotal"] = stat["thisMatchTotal"]
     reviewed["thisMatchPerMin"] = stat["thisMatchPerMin"]
     reviewed["recentMedianPerMin"] = stat.get("recentMedianPerMin")
-    reviewed["vsRecentGames"] = stat.get("vsRecentGames")
+    vs_your_recent_games_sentence = vs_your_recent_games(stat)
+    if vs_your_recent_games_sentence is not None:
+        reviewed["vsYourRecentGames"] = vs_your_recent_games_sentence
     reviewed["recentWinsMedianPerMin"] = stat.get("recentWinsMedianPerMin")
     reviewed["recentLossesMedianPerMin"] = stat.get("recentLossesMedianPerMin")
     reviewed["rankStanding"] = rank_standing(stat_name, percentile, rank_tier)
@@ -220,9 +237,121 @@ def review_team(team: dict, changed_role: bool) -> dict:
             kept_fields.pop("targetPlayerShare", None)
         share = kept_fields.get("targetPlayerShare")
         if share is not None and stat_name in ROLE_NEUTRAL_STATS:
-            kept_fields["targetPlayerShareStrength"] = strength_from_share(share)
+            kept_fields["targetPlayerShareStrength"] = share_strength_text(share)
         reviewed_team[stat_name] = kept_fields
     return reviewed_team
+
+
+VANGUARD_BIG_DAMAGE_TAKEN_SHARE = 0.25
+BIG_DAMAGE_SHARE = 0.25
+MAX_DEATHS_SHARE = 0.20
+LOW_FINAL_HITS_SHARE = 0.15
+MOST_PLAYERS_PERCENTILE = 50
+
+
+def deaths_percentiles(match_performance: dict) -> list[int]:
+    percentiles = []
+    for hero in match_performance["heroes"]:
+        if hero.get("shortSample"):
+            continue
+        percentile = hero["stats"].get("deaths", {}).get("higherThanPercentOfRankGames")
+        if percentile is not None:
+            percentiles.append(percentile)
+    return percentiles
+
+
+def deaths_are_high(match_performance: dict, deaths_share: float) -> bool:
+    if deaths_share > MAX_DEATHS_SHARE:
+        return True
+    for percentile in deaths_percentiles(match_performance):
+        if percentile >= DEATHS_CONCERNING_PERCENTILE:
+            return True
+    return False
+
+
+def team_share(team: dict, stat_name: str) -> float | None:
+    return team.get(stat_name, {}).get("targetPlayerShare")
+
+
+def damage_concern(team: dict) -> dict | None:
+    final_hits_share = team_share(team, "finalHits")
+    if final_hits_share is None:
+        return None
+    final_hits_text = f"{percent_text(final_hits_share)} of your team's final hits"
+    if final_hits_share < LOW_FINAL_HITS_SHARE:
+        return {
+            "isConcern": True,
+            "read": f"high damage is a concern here: you had only {final_hits_text}, so the damage didn't turn into kills",
+        }
+    return {
+        "isConcern": False,
+        "read": f"high damage is not a concern here: you had {final_hits_text}, so your damage turned into kills",
+    }
+
+
+def damage_taken_concern(match_performance: dict, team: dict) -> dict | None:
+    deaths_share = team_share(team, "deaths")
+    if deaths_share is None:
+        return None
+    deaths_text = f"{percent_text(deaths_share)} of your team's deaths"
+    if deaths_are_high(match_performance, deaths_share):
+        return {
+            "isConcern": True,
+            "read": f"high damage taken is a concern here: you also died a lot ({deaths_text})",
+        }
+    return {
+        "isConcern": False,
+        "read": f"high damage taken is not a concern here: you didn't die much ({deaths_text})",
+    }
+
+
+def damage_share_read(team: dict) -> str | None:
+    damage_share = team_share(team, "damage")
+    final_hits_share = team_share(team, "finalHits")
+    if damage_share is None or final_hits_share is None:
+        return None
+    if damage_share < BIG_DAMAGE_SHARE:
+        return None
+    damage_text = f"you did {percent_text(damage_share)} of your team's damage"
+    if final_hits_share < LOW_FINAL_HITS_SHARE:
+        return f"{damage_text} but only {percent_text(final_hits_share)} of its final hits: a lot of damage that didn't turn into kills"
+    return f"{damage_text} and {percent_text(final_hits_share)} of its final hits: your damage turned into kills"
+
+
+def concern_rules(match_performance: dict) -> dict:
+    team = match_performance["team"]
+    rules = {}
+    damage_rule = damage_concern(team)
+    if damage_rule is not None:
+        rules["damage"] = damage_rule
+    damage_taken_rule = damage_taken_concern(match_performance, team)
+    if damage_taken_rule is not None:
+        rules["damageTaken"] = damage_taken_rule
+    return rules
+
+
+def vanguard_damage_taken(match_performance: dict, swap_summary: dict, changed_role: bool) -> str | None:
+    starting_role = swap_summary["heroesInFirstSwapOrder"][0]["role"]
+    if starting_role != "vanguard" or changed_role:
+        return None
+    team = match_performance["team"]
+    damage_taken_share = team.get("damageTaken", {}).get("targetPlayerShare")
+    deaths_share = team.get("deaths", {}).get("targetPlayerShare")
+    if damage_taken_share is None or deaths_share is None:
+        return None
+    if damage_taken_share < VANGUARD_BIG_DAMAGE_TAKEN_SHARE:
+        return None
+
+    percentiles = deaths_percentiles(match_performance)
+    damage_taken_text = f"as a vanguard you took {percent_text(damage_taken_share)} of your team's damage taken"
+    deaths_text = f"{percent_text(deaths_share)} of your team's deaths"
+    if deaths_are_high(match_performance, deaths_share):
+        return f"{damage_taken_text} but also died a lot ({deaths_text}): taking a lot of damage and dying a lot"
+
+    dying_text = "without dying much"
+    if percentiles and max(percentiles) < MOST_PLAYERS_PERCENTILE:
+        dying_text = "while dying less than most players"
+    return f"{damage_taken_text} {dying_text} ({deaths_text}): soaking damage for the team"
 
 
 def apply_review_rules(match_performance: dict, swap_summary: dict) -> dict:
@@ -241,4 +370,11 @@ def apply_review_rules(match_performance: dict, swap_summary: dict) -> dict:
     reviewed_performance = dict(match_performance)
     reviewed_performance["heroes"] = reviewed_heroes
     reviewed_performance["team"] = review_team(match_performance["team"], changed_role)
+    vanguard_sentence = vanguard_damage_taken(match_performance, swap_summary, changed_role)
+    if vanguard_sentence is not None:
+        reviewed_performance["team"]["damageTaken"]["vanguardDamageTaken"] = vanguard_sentence
+    damage_sentence = damage_share_read(reviewed_performance["team"])
+    if damage_sentence is not None:
+        reviewed_performance["team"]["damage"]["damageRead"] = damage_sentence
+    reviewed_performance["concernRules"] = concern_rules(match_performance)
     return reviewed_performance

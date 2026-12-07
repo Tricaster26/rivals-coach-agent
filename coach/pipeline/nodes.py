@@ -2,9 +2,10 @@ from langchain_groq import ChatGroq
 
 from coach.llm import prompts
 from coach.llm.ask import ask
-from coach.llm.takeaways import takeaways_markdown, write_takeaway_claims
+from coach.llm.takeaways import drop_ruled_out_concerns, takeaways_markdown, write_takeaway_claims
 from coach.sources.api_client import AnalysisApiClient
 from coach.sources.game_data import NameResolver
+from coach.shaping.display_numbers import candidates_for_model, post_data_for_model
 from coach.shaping.highlight_candidates import build_highlight_candidates
 from coach.shaping.review_rules import apply_review_rules
 from coach.output.run_log import RunLog
@@ -77,20 +78,25 @@ class CoachNodes:
         }
         post_data = drop_unused_fields(self.name_resolver.resolve(raw_post_data))
         describe_splits(post_data)
-        self.run_log.save_json("3-post-data.json", post_data)
+        self.run_log.save_json("3-post-data.json", post_data_for_model(post_data))
         return {"post_data": post_data}
 
     def analyze_post(self, state: CoachState) -> CoachState:
-        user_message = prompts.post_user_message(state["post_data"], state["pre_analysis"])
+        user_message = prompts.post_user_message(post_data_for_model(state["post_data"]), state["pre_analysis"])
         post_analysis = ask(self.llm, self.run_log, "4-analyze-post", prompts.POST_SYSTEM_PROMPT, user_message)
         return {"post_analysis": post_analysis}
 
     def write_takeaways(self, state: CoachState) -> CoachState:
-        highlight_candidates = build_highlight_candidates(state["post_data"])
+        highlight_candidates = candidates_for_model(build_highlight_candidates(state["post_data"]))
         self.run_log.save_json("5-highlight-candidates.json", highlight_candidates)
-        takeaway_claims = write_takeaway_claims(
+        written_claims = write_takeaway_claims(
             self.llm, self.run_log, state["pre_analysis"], state["post_analysis"], highlight_candidates
         )
+        takeaway_claims, dropped_claims = drop_ruled_out_concerns(
+            written_claims, highlight_candidates["concernRules"]
+        )
+        if dropped_claims:
+            self.run_log.save_json("5-dropped-concerns.json", dropped_claims)
         return {
             "highlight_candidates": highlight_candidates,
             "takeaway_claims": takeaway_claims,

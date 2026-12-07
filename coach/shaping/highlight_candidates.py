@@ -1,5 +1,7 @@
 from coach.shaping.review_rules import EVEN_TEAM_SHARE, ROLE_NEUTRAL_STATS
 
+READ_SHARES = [("damageTaken", "vanguardDamageTaken"), ("damage", "damageRead")]
+
 
 def priority_of(entry: dict) -> float:
     return entry["priorityScore"]
@@ -42,8 +44,24 @@ def team_shares(team: dict) -> list[dict]:
                 "teamTotal": team[stat_name]["myTeam"],
             }
         )
+    for stat_name, read_field in READ_SHARES:
+        team_stat = team.get(stat_name, {})
+        if read_field in team_stat:
+            shares.append(read_share(stat_name, team_stat, read_field))
     shares.sort(key=priority_of, reverse=True)
     return shares
+
+
+def read_share(stat_name: str, team_stat: dict, read_field: str) -> dict:
+    share = team_stat["targetPlayerShare"]
+    return {
+        "stat": stat_name,
+        "priorityScore": round(deviation_from_even_share(share), 2),
+        "yourShareOfTeamTotal": share,
+        "evenShare": EVEN_TEAM_SHARE,
+        "teamTotal": team_stat["myTeam"],
+        read_field: team_stat[read_field],
+    }
 
 
 def build_highlight_candidates(post_data: dict) -> dict:
@@ -78,5 +96,6 @@ def build_highlight_candidates(post_data: dict) -> dict:
         "heroesByPlayTime": hero_candidates,
         "shortSampleHeroes": short_sample_heroes,
         "teamShares": team_shares(match_performance["team"]),
+        "concernRules": match_performance.get("concernRules", {}),
         "swapSummary": swap_summary,
     }
