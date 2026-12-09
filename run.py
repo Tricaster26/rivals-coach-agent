@@ -1,9 +1,10 @@
 import argparse
+import json
 import sys
 
 from coach.sources.api_client import AnalysisApiError
 from coach.config import Settings, load_settings
-from coach.findings.pipeline import run_findings_report
+from coach.findings.pipeline import FindingsRunner
 from coach.output.report import report_markdown
 from coach.output.run_log import RunLog
 from coach.runner import CoachRunner
@@ -31,18 +32,24 @@ def print_usage(run_log: RunLog) -> None:
 
 def run_findings(settings: Settings, args: argparse.Namespace) -> None:
     print(f"Findings report for match {args.match}, player {args.player}, with {settings.ollama_model}")
+    runner = FindingsRunner(settings)
+    report = None
     try:
-        findings_report = run_findings_report(settings, args.match, args.player, args.thinking)
+        for event in runner.run(args.match, args.player, args.thinking):
+            if isinstance(event, dict):
+                report = event
     except AnalysisApiError as error:
         raise SystemExit(str(error)) from error
 
+    run_folder = runner.last_run_log.folder
+    number_check = json.loads((run_folder / "3-number-check.json").read_text(encoding="utf-8"))
     print()
-    print(findings_report.report)
+    print(report["report"])
     print()
-    print(f"Numbers not in the facts: {findings_report.numbers_not_in_facts or 'none'}")
+    print(f"Numbers not in the facts: {number_check['numbersNotInFacts'] or 'none'}")
     print("Token usage:")
-    print_usage(findings_report.run_log)
-    print(f"Run saved to {findings_report.run_log.folder}")
+    print_usage(runner.last_run_log)
+    print(f"Run saved to {run_folder}")
 
 
 def main() -> None:

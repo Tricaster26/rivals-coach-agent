@@ -16,8 +16,7 @@ from pydantic import BaseModel
 
 from coach.sources.api_client import AnalysisApiError
 from coach.config import RUNS_DIR, load_settings
-from coach.output.report import find_saved_report
-from coach.runner import CoachRunner, StepDone
+from coach.findings.pipeline import FindingsRunner, FindingsStepDone, find_saved_findings_report
 
 SERVER_HOST = "127.0.0.1"
 SERVER_PORT = 8000
@@ -69,7 +68,7 @@ class CoachRequest(BaseModel):
 
 
 settings = load_settings()
-runner = CoachRunner(settings)
+runner = FindingsRunner(settings)
 gate = RunGate()
 
 app = FastAPI(title="Rivals Coach Agent")
@@ -96,7 +95,7 @@ def run_in_background(match_id: str, player_id: str, events: Queue) -> None:
         for event in runner.run(match_id, player_id, THINKING):
             if isinstance(event, dict):
                 events.put(sse_event("report", {"cached": False, **event}))
-            elif isinstance(event, StepDone):
+            elif isinstance(event, FindingsStepDone):
                 events.put(sse_event("step_done", {"step": event.step, "text": event.text}))
             else:
                 events.put(sse_event("step", {"step": event}))
@@ -130,7 +129,7 @@ def eligibility(matchId: str, playerId: str):
 
 @app.post("/coach")
 def coach(request: CoachRequest):
-    saved_report = find_saved_report(RUNS_DIR, request.matchId, request.playerId)
+    saved_report = find_saved_findings_report(RUNS_DIR, request.matchId, request.playerId)
     if saved_report is not None:
         return StreamingResponse(saved_report_events(saved_report), media_type="text/event-stream")
 
