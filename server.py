@@ -7,6 +7,7 @@ import traceback
 from collections.abc import Iterator
 from dataclasses import dataclass
 from queue import Queue
+from typing import Literal
 
 import uvicorn
 from fastapi import FastAPI
@@ -14,9 +15,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from coach.agent.chat import MAX_PLAYER_QUESTIONS, PLAYER_ROLE, ChatAgent, ToolCallStarted, player_question_count
 from coach.sources.api_client import AnalysisApiError
 from coach.config import RUNS_DIR, load_settings
 from coach.findings.pipeline import FindingsRunner, FindingsStepDone, find_saved_findings_report
+from coach.output.run_log import RunLog
 
 SERVER_HOST = "127.0.0.1"
 SERVER_PORT = 8000
@@ -38,9 +41,11 @@ class RunGate:
         self.lock = threading.Lock()
         self.last_run_finished_at: float | None = None
 
-    def try_start(self) -> Refusal | None:
+    def try_start(self, applies_cooldown: bool = True) -> Refusal | None:
         if not self.lock.acquire(blocking=False):
-            return Refusal("The coach is busy with another report.", BUSY_RETRY_SECONDS)
+            return Refusal("The coach is busy right now.", BUSY_RETRY_SECONDS)
+        if not applies_cooldown:
+            return None
 
         cooldown_left = self.cooldown_left_seconds()
         if cooldown_left > 0:
@@ -51,8 +56,9 @@ class RunGate:
     def cancel(self) -> None:
         self.lock.release()
 
-    def finish(self) -> None:
-        self.last_run_finished_at = time.monotonic()
+    def finish(self, starts_cooldown: bool = True) -> None:
+        if starts_cooldown:
+            self.last_run_finished_at = time.monotonic()
         self.lock.release()
 
     def cooldown_left_seconds(self) -> int:
@@ -67,8 +73,20 @@ class CoachRequest(BaseModel):
     playerId: str
 
 
+class ChatMessage(BaseModel):
+    role: Literal["player", "coach"]
+    text: str
+
+
+class ChatRequest(BaseModel):
+    matchId: str
+    playerId: str
+    messages: list[ChatMessage]
+
+
 settings = load_settings()
 runner = FindingsRunner(settings)
+chat_agent = ChatAgent(settings, runner.api_client, runner.name_resolver, THINKING)
 gate = RunGate()
 
 app = FastAPI(title="Rivals Coach Agent")
@@ -105,6 +123,45 @@ def run_in_background(match_id: str, player_id: str, events: Queue) -> None:
     finally:
         gate.finish()
         events.put(RUN_FINISHED)
+
+
+def run_chat_in_background(request: ChatRequest, report_text: str, events: Queue) -> None:
+    conversation = [message.model_dump() for message in request.messages]
+    try:
+        for event in chat_agent.answer(request.matchId, request.playerId, conversation, report_text):
+            if isinstance(event, ToolCallStarted):
+                events.put(sse_event("tool_call", {"tool": event.tool, "label": event.label}))
+                continue
+            RunLog(RUNS_DIR, f"chat-{request.matchId}").save_json(
+                "chat.json", {"playerId": request.playerId, "conversation": conversation, **event}
+            )
+            if event["answer"] is None:
+                events.put(sse_event("error", {"message": "The coach couldn't finish an answer. Try asking another way."}))
+            else:
+                events.put(
+                    sse_event(
+                        "answer",
+                        {"text": event["answer"], "numbersNotInToolReplies": event["numbersNotInToolReplies"]},
+                    )
+                )
+    except Exception as error:
+        traceback.print_exc()
+        events.put(sse_event("error", {"message": error_message(error)}))
+    finally:
+        gate.finish(starts_cooldown=False)
+        events.put(RUN_FINISHED)
+
+
+def chat_refusal(request: ChatRequest) -> JSONResponse | None:
+    if not request.messages or request.messages[-1].role != PLAYER_ROLE:
+        return JSONResponse(status_code=422, content={"message": "Send a question to ask the coach."})
+    conversation = [message.model_dump() for message in request.messages]
+    if player_question_count(conversation) > MAX_PLAYER_QUESTIONS:
+        return JSONResponse(
+            status_code=403,
+            content={"message": f"Free usage has run out: that's your {MAX_PLAYER_QUESTIONS} questions for this match."},
+        )
+    return None
 
 
 def queued_events(events: Queue) -> Iterator[str]:
@@ -157,6 +214,33 @@ def coach(request: CoachRequest):
     worker = threading.Thread(
         target=run_in_background,
         args=(request.matchId, request.playerId, events),
+        daemon=True,
+    )
+    worker.start()
+    return StreamingResponse(queued_events(events), media_type="text/event-stream", headers=STREAM_HEADERS)
+
+
+@app.post("/coach/chat")
+def chat(request: ChatRequest):
+    refusal_response = chat_refusal(request)
+    if refusal_response is not None:
+        return refusal_response
+
+    saved_report = find_saved_findings_report(RUNS_DIR, request.matchId, request.playerId)
+    if saved_report is None:
+        return JSONResponse(status_code=409, content={"message": "Get this player's match report before asking questions."})
+
+    refusal = gate.try_start(applies_cooldown=False)
+    if refusal is not None:
+        return JSONResponse(
+            status_code=429,
+            content={"message": refusal.message, "retryAfterSeconds": refusal.retry_after_seconds},
+        )
+
+    events: Queue = Queue()
+    worker = threading.Thread(
+        target=run_chat_in_background,
+        args=(request, saved_report["report"], events),
         daemon=True,
     )
     worker.start()
