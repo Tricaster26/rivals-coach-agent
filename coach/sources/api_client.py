@@ -18,12 +18,14 @@ class AnalysisApiClient:
         params = {"matchId": match_id, "playerId": player_id}
         if phase is not None:
             params["phase"] = phase
+        return self.get_path(f"/analysis/{endpoint}", params)
 
+    def get_path(self, path: str, params: dict) -> dict:
         try:
-            response = self.http.get(f"/analysis/{endpoint}", params=params)
+            response = self.http.get(path, params=params)
         except httpx.ConnectError as error:
             raise AnalysisApiError(f"Can't reach the backend at {self.http.base_url}. Is it running?") from error
 
         if response.is_error:
-            raise AnalysisApiError(f"/analysis/{endpoint} returned {response.status_code}: {response.text}")
+            raise AnalysisApiError(f"{path} returned {response.status_code}: {response.text}")
         return response.json()
