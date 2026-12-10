@@ -81,7 +81,11 @@ def exceptional_offence(stats: dict) -> list[dict]:
         group = OVERLAP_GROUP_BY_STAT.get(stat_name, stat_name)
         best_so_far = best_by_group.get(group)
         if best_so_far is None or percentile > best_so_far["percentile"]:
-            best_by_group[group] = {"stat": stat_name, "percentile": percentile}
+            best_by_group[group] = {
+                "stat": stat_name,
+                "percentile": percentile,
+                "thisMatchPerMin": stats[stat_name]["thisMatchPerMin"],
+            }
     return list(best_by_group.values())
 
 
@@ -112,6 +116,7 @@ def findings_for_hero(hero: dict, role: str) -> list[dict]:
             "weight": round(weight, 2),
             "percentile": percentile,
             "rankTier": compared_with_rank.get("rankTier"),
+            "rankResult": compared_with_rank.get("result", "any"),
             "thisMatchPerMin": stat["thisMatchPerMin"],
         }
         if stat_name == "damageTaken" and tone == "strength":
@@ -161,6 +166,44 @@ def top_picks(findings: list[dict]) -> list[dict]:
     return picks
 
 
+def matching_strength(strengths: list[dict], hero_id: str, offsetting_stat: str) -> dict | None:
+    wanted_group = OVERLAP_GROUP_BY_STAT.get(offsetting_stat, offsetting_stat)
+    for strength in strengths:
+        strength_group = OVERLAP_GROUP_BY_STAT.get(strength["stat"], strength["stat"])
+        if strength["hero"] == hero_id and strength_group == wanted_group:
+            return strength
+    return None
+
+
+def offset_as_strength(weakness: dict, offsetting_stat: dict) -> dict:
+    return {
+        "hero": weakness["hero"],
+        "role": weakness["role"],
+        "stat": offsetting_stat["stat"],
+        "tone": "strength",
+        "weight": weakness["weight"],
+        "percentile": offsetting_stat["percentile"],
+        "rankTier": weakness["rankTier"],
+        "rankResult": weakness.get("rankResult", "any"),
+        "thisMatchPerMin": offsetting_stat["thisMatchPerMin"],
+    }
+
+
+def with_offsets_as_strengths(strengths: list[dict], weaknesses: list[dict]) -> list[dict]:
+    all_strengths = list(strengths)
+    for weakness in weaknesses:
+        pointed_offsets = []
+        for offsetting_stat in weakness.get("offsetBy", []):
+            strength = matching_strength(all_strengths, weakness["hero"], offsetting_stat["stat"])
+            if strength is None:
+                strength = offset_as_strength(weakness, offsetting_stat)
+                all_strengths.append(strength)
+            pointed_offsets.append({**offsetting_stat, "stat": strength["stat"]})
+        if pointed_offsets:
+            weakness["offsetBy"] = pointed_offsets
+    return all_strengths
+
+
 def pick_strengths_and_weaknesses(findings: list[dict]) -> dict[str, list[dict]]:
     strengths = []
     weaknesses = []
@@ -169,4 +212,6 @@ def pick_strengths_and_weaknesses(findings: list[dict]) -> dict[str, list[dict]]
             strengths.append(finding)
         else:
             weaknesses.append(finding)
-    return {"strengths": top_picks(strengths), "weaknesses": top_picks(weaknesses)}
+    picked_weaknesses = top_picks(weaknesses)
+    picked_strengths = with_offsets_as_strengths(top_picks(strengths), picked_weaknesses)
+    return {"strengths": picked_strengths, "weaknesses": picked_weaknesses}

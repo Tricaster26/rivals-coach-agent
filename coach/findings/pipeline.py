@@ -5,8 +5,9 @@ from pathlib import Path
 from typing import Literal
 
 from coach.config import RUNS_DIR, Settings
+from coach.evaluation.grader import grade_report
 from coach.evaluation.number_check import numbers_not_in_data
-from coach.findings.fact_sentences import with_fact_sentences
+from coach.findings.fact_sentences import match_frame_text, with_fact_sentences
 from coach.findings.hero_stat_findings import hero_stat_findings, pick_strengths_and_weaknesses
 from coach.llm.ask import ask
 from coach.llm.writer_prompt import WRITER_SYSTEM_PROMPT, fact_lines, writer_user_message
@@ -87,20 +88,25 @@ class FindingsRunner:
         role_by_hero = role_by_hero_for(match_performance, self.name_resolver.hero_roles)
         findings = hero_stat_findings(match_performance, role_by_hero)
         picks = with_fact_sentences(pick_strengths_and_weaknesses(findings), self.name_resolver.hero_names)
+        headline = self.headline(match_context)
+        match_frame = match_frame_text(headline, match_performance, self.name_resolver.hero_names)
         run_log.save_json("1-picks.json", picks)
+        run_log.save_text("1-match-frame.txt", match_frame)
         yield FindingsStepDone("find_facts", facts_markdown(picks))
 
         yield "write_report"
         llm = create_llm(self.settings, thinking)
-        user_message = writer_user_message(match_context["result"]["result"], picks)
+        user_message = writer_user_message(match_frame, picks)
         report_text = ask(llm, run_log, "2-write-report", WRITER_SYSTEM_PROMPT, user_message)
-        numbers_not_in_facts = numbers_not_in_data(report_text, fact_sentences(picks))
+        allowed_texts = [match_frame] + fact_sentences(picks)
+        numbers_not_in_facts = numbers_not_in_data(report_text, allowed_texts)
         run_log.save_json("3-number-check.json", {"numbersNotInFacts": numbers_not_in_facts})
+        run_log.save_json("3-grade.json", grade_report(report_text, picks, allowed_texts))
 
         report = {
             "matchId": match_id,
             "playerId": player_id,
-            "headline": self.headline(match_context),
+            "headline": headline,
             "facts": picks,
             "report": report_text,
         }
