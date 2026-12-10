@@ -1,7 +1,0 @@
-{
-  "dependencies": ["."],
-  "graphs": {
-    "coach": "./coach/pipeline/studio.py:make_graph"
-  },
-  "env": ".env"
-}

@@ -18,7 +18,6 @@ class Settings:
     analysis_api_key: str
     ollama_url: str
     ollama_model: str
-    reviewer_model: str
     game_data_dir: Path
     frontend_origin: str
 
@@ -38,7 +37,6 @@ def load_settings() -> Settings:
         analysis_api_key=os.environ["ANALYSIS_API_KEY"],
         ollama_url=os.getenv("OLLAMA_URL", DEFAULT_OLLAMA_URL),
         ollama_model=os.environ["OLLAMA_MODEL"],
-        reviewer_model=os.getenv("REVIEWER_MODEL", os.environ["OLLAMA_MODEL"]),
         game_data_dir=game_data_dir,
         frontend_origin=os.getenv("FRONTEND_ORIGIN", DEFAULT_FRONTEND_ORIGIN),
     )

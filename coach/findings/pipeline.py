@@ -12,7 +12,7 @@ from coach.findings.hero_stat_findings import hero_stat_findings, pick_strengths
 from coach.llm.ask import ask
 from coach.llm.writer_prompt import WRITER_SYSTEM_PROMPT, fact_lines, writer_user_message
 from coach.output.run_log import RunLog
-from coach.runner import create_llm
+from coach.llm.model import create_llm
 from coach.sources.api_client import AnalysisApiClient
 from coach.sources.game_data import NameResolver
 

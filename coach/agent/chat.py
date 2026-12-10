@@ -6,7 +6,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from coach.config import Settings
 from coach.evaluation.number_check import numbers_not_in_data
 from coach.findings.fact_sentences import match_frame_text
-from coach.runner import create_llm
+from coach.llm.model import create_llm
 from coach.sources.api_client import AnalysisApiClient
 from coach.sources.game_data import NameResolver
 from coach.tools.hero_benchmark import HeroBenchmarkTool
