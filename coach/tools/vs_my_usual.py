@@ -30,7 +30,7 @@ class VsMyUsualArgs(BaseModel):
 
 def stat_value_text(stat_name: str, stat: dict) -> str:
     low, high = stat["recentRangePerMin"]
-    return f"{STAT_WORDS[stat_name]} {number_text(stat['thisMatchPerMin'])} (usual {number_text(low)} to {number_text(high)})"
+    return f"{STAT_WORDS[stat_name]} {number_text(stat['thisMatchPerMin'])} (your usual {number_text(low)} to {number_text(high)})"
 
 
 def is_rarely_earned_by_player(stat: dict) -> bool:
@@ -88,7 +88,12 @@ def wins_and_losses_line(stats: dict) -> str | None:
         parts.append("looked like your recent wins on " + ", ".join(like_wins))
     if like_losses:
         parts.append("like your recent losses on " + ", ".join(like_losses))
-    return "- this match " + " and ".join(parts)
+    return (
+        "- this match "
+        + " and ".join(parts)
+        + " (these stats differ between your wins and losses partly because of the result itself, "
+        "so they show what your wins look like rather than what caused them)"
+    )
 
 
 def hero_text(hero: dict, hero_name: str) -> str:

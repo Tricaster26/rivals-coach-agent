@@ -52,6 +52,10 @@ STAT_BY_KEY = {
     "assists": "assists",
 }
 RANK_TIERS = {"all", "platinum+", "diamond+", "grandmaster+", "celestial+"}
+RESULT_GAP_CAVEAT = (
+    "Gaps between wins and losses partly come from winning itself (winning teams get more kills and die less), "
+    "so a gap shows what wins look like rather than what caused them."
+)
 
 
 def number_text(value: float) -> str:
@@ -110,13 +114,14 @@ def stat_line(benchmark: dict, stat: str) -> str:
     return f"- {stat_words}: " + ", ".join(parts)
 
 
-def all_stats_text(benchmark: dict, hero_name: str, stats: list[str]) -> str:
+def all_stats_text(benchmark: dict, hero_name: str, role: str, stats: list[str]) -> str:
     win_group = group_text(benchmark["results"]["win"], hero_name)
     loss_group = group_text(benchmark["results"]["loss"], hero_name)
-    header = f"{win_group} vs {loss_group}, per min (typical / best 10%):"
+    header = f"{hero_name} is a {role}. {win_group} vs {loss_group}, per min (typical / best 10%):"
     lines = [header]
     for stat in stats:
         lines.append(stat_line(benchmark, stat))
+    lines.append(RESULT_GAP_CAVEAT)
     return "\n".join(lines)
 
 
@@ -127,12 +132,12 @@ def reference_text(benchmark: dict, result: str, stat: str) -> str:
     return f"typical {typical}, best 10% {best}"
 
 
-def value_text(benchmark: dict, hero_name: str, stat: str, value_per_min: float) -> str:
+def value_text(benchmark: dict, hero_name: str, role: str, stat: str, value_per_min: float) -> str:
     higher_than = benchmark["value"]["higherThanPercent"]
     win_group = group_text(benchmark["results"]["win"], hero_name)
     loss_group = group_text(benchmark["results"]["loss"], hero_name)
     sentence = (
-        f"{number_text(value_per_min)} {STAT_WORDS[stat]} per min on {hero_name} is higher than in "
+        f"{number_text(value_per_min)} {STAT_WORDS[stat]} per min on {hero_name} ({role}) is higher than in "
         f"{higher_than['win']}% of {win_group} ({reference_text(benchmark, 'win', stat)}) and "
         f"{higher_than['loss']}% of {loss_group} ({reference_text(benchmark, 'loss', stat)})"
     )
@@ -147,6 +152,7 @@ class HeroBenchmarkTool:
         self.season = season
         self.player_rank_tier = player_rank_tier
         self.hero_names = name_resolver.hero_names
+        self.hero_roles = name_resolver.hero_roles
         self.hero_ids_by_name: dict[str, str] = {}
         for hero_id, hero_name in name_resolver.hero_names.items():
             self.hero_ids_by_name.setdefault(name_key(hero_name), hero_id)
@@ -189,18 +195,19 @@ class HeroBenchmarkTool:
             return f"No benchmark data for {hero} this season."
 
         hero_name = self.hero_names[hero_id]
+        role = self.hero_roles.get(hero_id, "hero")
         if stat is not None and not has_both_results(benchmark, stat):
             return f"{STAT_WORDS[stat].capitalize()} isn't a useful measure for {hero_name}: most {hero_name} games have few or none."
         if stat is not None and value_per_min is not None:
-            return value_text(benchmark, hero_name, stat, value_per_min)
+            return value_text(benchmark, hero_name, role, stat, value_per_min)
         if stat is not None:
-            return all_stats_text(benchmark, hero_name, [stat])
+            return all_stats_text(benchmark, hero_name, role, [stat])
 
         stats = []
         for stat_name in benchmark["results"]["win"]["stats"]:
             if has_both_results(benchmark, stat_name) and not is_rarely_earned(benchmark, stat_name):
                 stats.append(stat_name)
-        return all_stats_text(benchmark, hero_name, stats)
+        return all_stats_text(benchmark, hero_name, role, stats)
 
     def as_langchain_tool(self) -> StructuredTool:
         return StructuredTool.from_function(

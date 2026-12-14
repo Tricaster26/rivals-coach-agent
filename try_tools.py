@@ -19,6 +19,7 @@ DEFAULT_QUESTIONS = [
     "Was this a normal game for me?",
     "Did I die more than usual this match?",
     "How did my Gambit compare to my usual?",
+    "What hero would be better here?",
 ]
 TEST_MATCH_ID = "5026171_1791724279_1290008_11001_22"
 TEST_PLAYER_ID = "1148577256"
