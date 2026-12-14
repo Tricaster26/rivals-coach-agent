@@ -12,7 +12,7 @@ from coach.sources.game_data import NameResolver
 from coach.tools.hero_benchmark import HeroBenchmarkTool
 from coach.tools.vs_my_usual import VsMyUsualTool
 
-AGENT_SYSTEM_PROMPT = """You're a Marvel Rivals coach answering a player's question about the ranked match they just played, or about heroes in general. The player is ranked {rank_tier}. You can look things up with the tools you have, and numbers in your answer read best when they come from what the tools return, each labelled with what it is (typical, best 10%) and its comparison group (for example "Diamond+ Gambit wins"). The tools don't say what to focus on or how to play, so answers work best staying with what they show. When a question is outside what the tools cover, or doesn't make sense, it's better to say so plainly and mention what you can look up than to answer from memory. Keep answers short."""
+AGENT_SYSTEM_PROMPT = """You're a Marvel Rivals coach answering a player's question about the ranked match they just played, or about heroes in general. The player is ranked {rank_tier}. You can look things up with the tools you have, and numbers in your answer read best when they come from what the tools return, each labelled with what it is (typical, best 10%) and its comparison group (for example "Diamond+ Gambit wins"). The benchmark tool works for any hero in the game, not only the ones in this match. If you're not sure whether a name is a hero, look it up; the tool says when there's no such hero. Neither tool compares heroes with each other or says which hero to pick, and they don't say what to focus on or how to play, so answers work best staying with what they show. When a question is outside what the tools cover, or doesn't make sense, it's better to say so plainly and mention what you can look up than to answer from memory. Keep answers short."""
 
 MATCH_CONTEXT = """
 
@@ -24,6 +24,10 @@ REPORT_CONTEXT = """
 Earlier you sent the player this note about the match:
 
 {report}"""
+
+OUT_OF_LOOKUPS_CONTEXT = """
+
+You've used all your lookups for this question, so answer now with what you found, and say plainly what the tools couldn't tell you."""
 
 MAX_TOOL_ROUNDS = 3
 MAX_PLAYER_QUESTIONS = 3
@@ -143,30 +147,39 @@ class ChatAgent:
             system_prompt += REPORT_CONTEXT.format(report=report_text)
         messages: list[BaseMessage] = [SystemMessage(system_prompt)] + conversation_messages(conversation)
 
+        conversation_texts = [message["text"] for message in conversation]
         steps = []
+
+        def finished_answer(response: AIMessage) -> dict:
+            answer = str(response.content).strip() or None
+            allowed_texts = (
+                conversation_texts
+                + [match_frame, report_text or ""]
+                + tool_descriptions_of(tools_by_name)
+                + tool_replies_of(steps)
+            )
+            numbers_not_in_tool_replies = numbers_not_in_data(answer, allowed_texts) if answer else []
+            return {
+                "answer": answer,
+                "numbersNotInToolReplies": numbers_not_in_tool_replies,
+                "rankTier": rank_tier,
+                "steps": steps,
+            }
+
         for _ in range(MAX_TOOL_ROUNDS):
             response: AIMessage = llm_with_tools.invoke(messages)
             messages.append(response)
             steps.append({"usage": usage_of(response), "toolCalls": response.tool_calls})
             if not response.tool_calls:
-                answer = str(response.content).strip()
-                conversation_texts = [message["text"] for message in conversation]
-                allowed_texts = (
-                    conversation_texts
-                    + [match_frame, report_text or ""]
-                    + tool_descriptions_of(tools_by_name)
-                    + tool_replies_of(steps)
-                )
-                yield {
-                    "answer": answer,
-                    "numbersNotInToolReplies": numbers_not_in_data(answer, allowed_texts),
-                    "rankTier": rank_tier,
-                    "steps": steps,
-                }
+                yield finished_answer(response)
                 return
             for tool_call in response.tool_calls:
                 yield ToolCallStarted(tool_call["name"], tool_call_label(tool_call, rank_tier))
                 tool_reply = run_tool(tools_by_name, tool_call)
                 steps[-1].setdefault("toolReplies", []).append(tool_reply)
                 messages.append(ToolMessage(content=tool_reply, tool_call_id=tool_call["id"]))
-        yield {"answer": None, "numbersNotInToolReplies": [], "rankTier": rank_tier, "steps": steps}
+
+        messages[0] = SystemMessage(system_prompt + OUT_OF_LOOKUPS_CONTEXT)
+        final_response: AIMessage = self.llm.invoke(messages)
+        steps.append({"usage": usage_of(final_response), "toolCalls": [], "outOfLookups": True})
+        yield finished_answer(final_response)
